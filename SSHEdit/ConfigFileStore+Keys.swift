@@ -16,6 +16,22 @@ nonisolated enum KeyType: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The types this Mac's ssh-keygen can make. Post-quantum keys need the OpenSSH that comes
+    /// with macOS 27.2; older systems don't list them, so they aren't offered there.
+    static let available: [KeyType] = {
+        let ssh = Process()
+        ssh.executableURL = URL(filePath: "/usr/bin/ssh")
+        ssh.arguments = ["-Q", "key"]
+        let output = Pipe()
+        ssh.standardOutput = output
+        ssh.standardError = FileHandle.nullDevice
+        guard (try? ssh.run()) != nil else { return [.ed25519, .rsa] }
+        let types = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        ssh.waitUntilExit()
+        let postQuantum = types.split(separator: "\n").contains("ssh-mldsa44-ed25519")
+        return allCases.filter { $0 != .postQuantum || postQuantum }
+    }()
+
     var arguments: [String] {
         switch self {
         case .ed25519: ["-t", "ed25519"]

@@ -257,7 +257,7 @@ struct NewKeySections: View {
                 problemLabel(problem)
             }
             Picker("Type", selection: $draft.type) {
-                ForEach(KeyType.allCases) { Text($0.title).tag($0) }
+                ForEach(KeyType.available) { Text($0.title).tag($0) }
             }
             TextField("Comment", text: $draft.comment, prompt: Text("you@macbook"))
                 .autocorrectionDisabled()

@@ -39,7 +39,7 @@ The full source is in this repository if you'd rather build it yourself (see bel
 
 - **Every key pair** in `~/.ssh` with its type, fingerprint, comment, passphrase status and the hosts that use it.
 - **Copy Public Key** to paste into GitHub, Forgejo or a server.
-- **Create keys:** ED25519, RSA 4096, or post-quantum ML-DSA-44 + Ed25519, with an optional passphrase and a
+- **Create keys:** ED25519, RSA 4096, or post-quantum ML-DSA-44 + Ed25519 (macOS 27.2 and later), with an optional passphrase and a
   suggested strong one.
 - **Edit a key:** rename it (hosts that use it follow), change its comment, add, change or remove its passphrase,
   or move it to the Trash.

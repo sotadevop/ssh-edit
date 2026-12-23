@@ -21,8 +21,11 @@ struct KeyCreationTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let locked = try store.createKey(named: "id_locked", type: .ed25519, comment: "test@example.com", passphrase: "correct horse")
         let open = try store.createKey(named: "id_open", type: .rsa, comment: "", passphrase: "")
-        let quantum = try store.createKey(named: "id_pq", type: .postQuantum, comment: "", passphrase: "")
-        #expect(quantum.type == "ML-DSA-44 + Ed25519 (post-quantum)")
+        // Only Macs whose ssh-keygen knows post-quantum keys (macOS 27.2 and later) offer them.
+        if KeyType.available.contains(.postQuantum) {
+            let quantum = try store.createKey(named: "id_pq", type: .postQuantum, comment: "", passphrase: "")
+            #expect(quantum.type == "ML-DSA-44 + Ed25519 (post-quantum)")
+        }
 
         #expect(locked.type == "ED25519" && locked.comment == "test@example.com")
         #expect(open.type == "RSA")
