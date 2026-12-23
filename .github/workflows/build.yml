@@ -1,0 +1,34 @@
+# Builds and tests SSHEdit on every push and keeps SSHEdit.dmg as a downloadable artifact.
+# It never publishes anything: no tokens or secrets are used.
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # GitHub's runner image with Xcode 27 on macOS 27, which the app needs.
+    runs-on: xcode-27
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Test
+        run: |
+          xcodebuild -project SSHEdit.xcodeproj -scheme SSHEdit -derivedDataPath build \
+            -destination 'platform=macOS' CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+            test
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Keep the app
+        uses: actions/upload-artifact@v7
+        with:
+          name: sshedit
+          path: SSHEdit.dmg

@@ -1,0 +1,22 @@
+# Xcode: user-specific data
+xcuserdata/
+*.xcuserstate
+
+# Build output
+DerivedData/
+build/
+
+# macOS
+.DS_Store
+
+# Personal notes and local Claude Code data (the shared settings.json is kept)
+PROGRESS.md
+.claude/*
+!.claude/settings.json
+
+# Release files made by build.sh
+SSHEdit.dmg
+SHA256SUMS.txt
+
+# Code coverage data from test builds
+*.profraw
