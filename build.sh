@@ -3,7 +3,7 @@
 # window with the app, an arrow and the Applications folder to drag it into. SHA256SUMS.txt
 # lets people check the download.
 # Signed "ad hoc" (no Apple Developer account), so macOS asks once before the first start.
-# Only tools that come with macOS and Xcode are used (xcodebuild, hdiutil, tiffutil, osascript).
+# Only tools that come with macOS and Xcode are used (xcodebuild, hdiutil, diskutil, tiffutil, osascript).
 set -eu
 cd "$(dirname "$0")"
 
@@ -36,6 +36,7 @@ if [ "${CI:-}" = "true" ] || [ "${SSHEDIT_DMG_LAYOUT:-}" = "1" ]; then
     hdiutil detach "$device"
 fi
 
-hdiutil convert build/SSHEdit-rw.dmg -format UDZO -imagekey zlib-level=9 -o SSHEdit.dmg
+# diskutil replaces "hdiutil convert", which Apple marks as deprecated. UDZO opens on every macOS version.
+diskutil image create from --format UDZO build/SSHEdit-rw.dmg SSHEdit.dmg
 shasum -a 256 SSHEdit.dmg > SHA256SUMS.txt
 echo "Built SSHEdit.dmg"
