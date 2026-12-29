@@ -78,6 +78,13 @@ enum RecentHosts {
     static var all: [String: Double] {
         UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
     }
+
+    static func rename(_ oldTitle: String, to newTitle: String) {
+        var dates = all
+        guard let date = dates.removeValue(forKey: oldTitle) else { return }
+        dates[newTitle] = date
+        UserDefaults.standard.set(dates, forKey: key)
+    }
 }
 
 struct ContentView: View {
@@ -100,6 +107,7 @@ struct ContentView: View {
     @State private var copiedKey: String?
     /// The last selection, by host title or key name, so the app opens where it was left.
     @AppStorage("lastSelection") private var lastSelection = ""
+    @AppStorage(HostKindChoices.storageKey) private var kinds = HostKindChoices()
     @State private var restoredSelection = false
 
     struct Notice: Identifiable {
@@ -256,11 +264,17 @@ struct ContentView: View {
                            saveRequest: $saveRequest,
                            save: { draft in
                                try model.save(draft, for: host)
-                               RecentHosts.touch(host.title)
+                               let title = draft.names.joined(separator: " ")
+                               if title != host.title { renamed(host.title, to: title) }
+                               RecentHosts.touch(title)
                            },
                            createKey: { try await model.createKey($0) },
                            keyNameProblem: model.store.problem(withKeyName:),
                            openInTerminal: TerminalLauncher.canOpen(host) ? { openInTerminal(host) } : nil,
+                           serverIdentity: serverIdentityActions(for: host),
+                           renaming: host.isPattern ? nil : HostRenaming(
+                               problem: { config.problem(withNames: $0, forHost: host.id) },
+                               jumpingThrough: { config.hostsJumping(through: $0, except: host.id).map(\.title) }),
                            saved: { detailHasChanges = false })
                 .id("\(host.id)#\(detailGeneration)")
             } else {
@@ -371,6 +385,13 @@ struct ContentView: View {
         detailGeneration += 1
     }
 
+    /// Only for a single server with a plain name, which is passed to ssh as the host to look up.
+    private func serverIdentityActions(for host: HostEntry) -> ServerIdentityActions? {
+        guard TerminalLauncher.canOpen(host), let alias = TerminalLauncher.alias(for: host) else { return nil }
+        return ServerIdentityActions(lookUp: { try await model.serverIdentity(of: alias) },
+                                     forget: { try await model.forget($0) })
+    }
+
     /// Switching goes through the same question. Hosts are remembered by name,
     /// because saving first can shift line numbers.
     private var guardedSelection: Binding<SidebarItem?> {
@@ -458,6 +479,13 @@ struct ContentView: View {
     private func requestDelete(_ host: HostEntry) {
         let title = host.title
         guarded { if let host = self.host(titled: title) { hostToDelete = host } }
+    }
+
+    /// What SSHEdit remembers by host name moves along: group, recent use and last selection.
+    private func renamed(_ oldTitle: String, to newTitle: String) {
+        kinds.rename(oldTitle, to: newTitle)
+        RecentHosts.rename(oldTitle, to: newTitle)
+        lastSelection = "host:" + newTitle
     }
 
     private func delete(_ host: HostEntry) {
@@ -553,7 +581,9 @@ struct HostList: View {
     @AppStorage(SidebarSort.storageKey) private var sort = SidebarSort.name
     // Folded sections stay folded the next time the app opens.
     @AppStorage("showsSharedRules") private var showsSharedRules = true
-    @AppStorage("showsHosts") private var showsHosts = true
+    @AppStorage("showsServices") private var showsServices = true
+    @AppStorage("showsDevices") private var showsDevices = true
+    @AppStorage(HostKindChoices.storageKey) private var kinds = HostKindChoices()
     @AppStorage("showsKeys") private var showsKeys = true
     @AppStorage("showsMatchRules") private var showsMatchRules = true
     @AppStorage("showsIncluded") private var showsIncluded = true
@@ -561,6 +591,8 @@ struct HostList: View {
     var body: some View {
         let hosts = sorted(config.hosts.filter(matches))
         let servers = hosts.filter { !$0.isPattern }
+        let services = servers.filter { kinds.kind(of: $0) == .service }
+        let devices = servers.filter { kinds.kind(of: $0) == .device }
         let patterns = hosts.filter(\.isPattern)
         let shownKeys = sorted(keys.filter(matches))
         let matchRules = config.matchBlocks.filter { search.isEmpty || $0.conditions.localizedCaseInsensitiveContains(search) }
@@ -581,9 +613,18 @@ struct HostList: View {
                     }
                 }
             }
-            Section("Hosts", isExpanded: $showsHosts) {
-                ForEach(servers) { host in
-                    row(host, systemImage: "server.rack")
+            if !services.isEmpty {
+                Section("Services", isExpanded: $showsServices) {
+                    ForEach(services) { host in
+                        row(host, systemImage: "cloud")
+                    }
+                }
+            }
+            if !devices.isEmpty {
+                Section("Devices", isExpanded: $showsDevices) {
+                    ForEach(devices) { host in
+                        row(host, systemImage: "server.rack")
+                    }
                 }
             }
             if !matchRules.isEmpty {
@@ -676,6 +717,13 @@ struct HostList: View {
                     Divider()
                 }
                 Button("Duplicate…", systemImage: "plus.square.on.square") { onDuplicate(host) }
+                if !host.isPattern {
+                    if kinds.kind(of: host) == .service {
+                        Button("Move to Devices", systemImage: "server.rack") { kinds.move(host, to: .device) }
+                    } else {
+                        Button("Move to Services", systemImage: "cloud") { kinds.move(host, to: .service) }
+                    }
+                }
                 Divider()
                 Button("Delete…", systemImage: "trash", role: .destructive) { onDelete(host) }
             }
@@ -825,6 +873,14 @@ struct HostNameSheet: View {
     }
 }
 
+/// Checks a host's new name against the rest of the config. Only single hosts of the main
+/// config get one: renaming a rule with * would change which hosts it covers.
+struct HostRenaming {
+    let problem: ([String]) -> String?
+    /// Titles of other hosts whose ProxyJump uses one of these names.
+    let jumpingThrough: ([String]) -> [String]
+}
+
 struct HostDetail: View {
     let host: HostEntry
     let warnings: [ConfigWarning]
@@ -840,6 +896,10 @@ struct HostDetail: View {
     let createKey: ((NewKeyDraft) async throws -> SSHKey)?
     let keyNameProblem: (String) -> String?
     let openInTerminal: (() -> Void)?
+    /// Set for a single server of the main config; nil for shared rules and previews.
+    let serverIdentity: ServerIdentityActions?
+    /// Shows the Name field; nil where the name can't be changed.
+    let renaming: HostRenaming?
     /// Called once a save went through, before anything that was waiting on it.
     let saved: () -> Void
     @State private var draft: HostDraft
@@ -848,6 +908,7 @@ struct HostDetail: View {
     @State private var focusRequest: FocusRequest?
     @State private var showsNewKey = false
     @State private var error: (title: String, message: String)?
+    @FocusState private var nameFocused: Bool
 
     init(host: HostEntry, warnings: [ConfigWarning] = [], keys: [KeyFile] = [],
          keyFolder: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".ssh"),
@@ -859,6 +920,8 @@ struct HostDetail: View {
          createKey: ((NewKeyDraft) async throws -> SSHKey)? = nil,
          keyNameProblem: @escaping (String) -> String? = { _ in nil },
          openInTerminal: (() -> Void)? = nil,
+         serverIdentity: ServerIdentityActions? = nil,
+         renaming: HostRenaming? = nil,
          saved: @escaping () -> Void = {}) {
         self.host = host
         self.warnings = warnings
@@ -872,11 +935,23 @@ struct HostDetail: View {
         self.createKey = createKey
         self.keyNameProblem = keyNameProblem
         self.openInTerminal = openInTerminal
+        self.serverIdentity = serverIdentity
+        self.renaming = renaming
         self.saved = saved
         _draft = State(initialValue: HostDraft(host))
     }
 
     private var hasChanges: Bool { readOnlyFile == nil && draft.hasChanges(comparedTo: host) }
+    private var canSave: Bool { draft.isValid && nameProblem == nil }
+
+    private var nameProblem: String? {
+        draft.names == HostDraft(host).names ? nil : renaming?.problem(draft.names)
+    }
+
+    /// Names the host had that the new name leaves out; anything using them stops working.
+    private var removedNames: [String] {
+        host.patterns.filter { old in !draft.names.contains { $0.lowercased() == old.lowercased() } }
+    }
 
     var body: some View {
         Form {
@@ -893,6 +968,9 @@ struct HostDetail: View {
                           systemImage: "doc.text")
                         .foregroundStyle(.secondary)
                 }
+            }
+            if renaming != nil {
+                nameSection
             }
             if !warnings.isEmpty {
                 Section("Security Warnings") {
@@ -913,6 +991,12 @@ struct HostDetail: View {
                                inherited: inherited, keyFolder: keyFolder,
                                createKey: createKey == nil ? nil : { showsNewKey = true },
                                onlyWhenSet: host.isAllHosts)
+            if let serverIdentity {
+                ServerIdentitySection(actions: serverIdentity)
+                    // Looks up again after a save, which may have changed the address or port.
+                    // Without an address, the name is what ssh connects to, so a new name counts too.
+                    .id([host.title] + ["hostname", "port", "hostkeyalias", "userknownhostsfile"].map { host.value(for: $0) ?? "" })
+            }
             OptionsSection(draft: $draft, inherited: inherited, forAllHosts: host.isAllHosts)
         }
         .environment(\.fieldsAreEditable, readOnlyFile == nil)
@@ -939,7 +1023,7 @@ struct HostDetail: View {
                             .keyboardShortcut(.cancelAction)
                         Button("Save") { saveChanges() }
                             .buttonStyle(.glassProminent)
-                            .disabled(!hasChanges || !draft.isValid)
+                            .disabled(!hasChanges || !canSave)
                     }
                 } else {
                     ToolbarItem(placement: .primaryAction) {
@@ -952,7 +1036,7 @@ struct HostDetail: View {
                 }
             }
         }
-        .focusedSceneValue(\.saveAction, hasChanges ? SaveAction(save: draft.isValid ? { saveChanges() } : nil,
+        .focusedSceneValue(\.saveAction, hasChanges ? SaveAction(save: canSave ? { saveChanges() } : nil,
                                                                  discard: discardChanges) : nil)
         .onChange(of: saveRequest) { _, request in
             guard let request else { return }
@@ -971,6 +1055,44 @@ struct HostDetail: View {
         } message: {
             Text(error?.message ?? "")
         }
+    }
+
+    private var nameSection: some View {
+        Section {
+            TextField("Name", text: $draft.name, prompt: Text(host.title))
+                .autocorrectionDisabled()
+                .focused($nameFocused)
+                .onChange(of: nameFocused) { _, focused in if focused { isEditing = true } }
+            if let nameProblem {
+                Label(nameProblem, systemImage: "exclamationmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("Host")
+        } footer: {
+            Text(nameFooter)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Explains the name, or once it changes, what else still uses the old one.
+    private var nameFooter: String {
+        let removed = removedNames
+        guard !removed.isEmpty, nameProblem == nil else {
+            return "The name you type after ssh, as in \u{201C}ssh \(draft.names.first ?? host.patterns.first ?? "")\u{201D}."
+        }
+        let old = removed.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
+        var notes: [String] = []
+        let jumping = renaming?.jumpingThrough(removed) ?? []
+        if !jumping.isEmpty {
+            notes.append("\(jumping.joined(separator: ", ")) \(jumping.count == 1 ? "connects" : "connect") through \(old) with ProxyJump. Change that too, or it stops working.")
+        }
+        if draft[.hostName].isEmpty && inherited["hostname"] == nil {
+            notes.append("This host has no address, so ssh connects to the name itself. To keep reaching the same server, type \(old) into Address.")
+        }
+        notes.append("Scripts, git remotes and Terminal commands that use \(old) need the new name too.")
+        return notes.joined(separator: " ")
     }
 
     private func discardChanges() {

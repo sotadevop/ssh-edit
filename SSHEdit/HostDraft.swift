@@ -2,6 +2,8 @@ import Foundation
 
 /// The editable settings of one host, as the user is typing them.
 struct HostDraft: Equatable {
+    /// The names on the Host line as typed, like "web" or "web web-old".
+    var name = ""
     private var values: [HostField: String]
     /// What the file said when editing started, so switching a switch back
     /// restores the exact original text (for example "no") instead of a change.
@@ -16,6 +18,7 @@ struct HostDraft: Equatable {
         }
         self.values = values
         original = values
+        name = host.title
     }
 
     /// An empty draft for a new host.
@@ -60,12 +63,15 @@ struct HostDraft: Equatable {
         !value.isEmpty && value.lowercased() != "no"
     }
 
+    /// The names, one per word; extra spaces don't count as a change.
+    var names: [String] { name.split(whereSeparator: \.isWhitespace).map(String.init) }
+
     var isValid: Bool {
         HostField.allCases.allSatisfy { $0.problem(with: self[$0]) == nil }
     }
 
     func hasChanges(comparedTo host: HostEntry) -> Bool {
         let saved = HostDraft(host)
-        return HostField.allCases.contains { self[$0] != saved[$0] }
+        return names != saved.names || HostField.allCases.contains { self[$0] != saved[$0] }
     }
 }

@@ -179,7 +179,7 @@ struct OptionsSection: View {
     private var keychainToggle: some View {
         Toggle(isOn: keychainBinding) {
             Text("Remember Passphrase in Keychain")
-            Text("Type your key's passphrase once; macOS keeps it in your Keychain."
+            Text("Type your key's passphrase once. macOS keeps it in your Keychain, and the key stays unlocked until you log out or restart."
                  + inheritedNote(.useKeychain))
         }
         .disabled(!editable)

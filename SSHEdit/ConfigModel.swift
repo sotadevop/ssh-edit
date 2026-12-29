@@ -84,6 +84,10 @@ import SwiftUI
         for field in HostField.allCases where draft[field] != saved[field] {
             try edited.set(field, to: draft[field], inHost: host.id)
         }
+        // The Host line keeps its place, so the host's id stays the same after a rename.
+        if draft.names != saved.names {
+            try edited.renameHost(host.id, to: draft.names)
+        }
         return PendingSave(original: original, edited: edited)
     }
 
@@ -184,6 +188,18 @@ import SwiftUI
         try await inBackground("Changing the passphrase…") {
             try store.changePassphrase(of: key, from: old, to: new)
         }
+    }
+
+    /// Off the main thread, because ssh and ssh-keygen run here; the config isn't reloaded,
+    /// so unsaved edits on the host page stay.
+    func serverIdentity(of alias: String) async throws -> ServerIdentity {
+        let store = store
+        return try await Task.detached(priority: .userInitiated) { try store.serverIdentity(of: alias) }.value
+    }
+
+    func forget(_ identity: ServerIdentity) async throws {
+        let store = store
+        try await Task.detached(priority: .userInitiated) { try store.forget(identity) }.value
     }
 
     func trashKey(_ key: SSHKey) throws {

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// What the window can do right now; nil means the command is greyed out in the menu bar.
@@ -34,7 +35,14 @@ struct AppCommands: Commands {
     @FocusedValue(\.saveAction) private var saveAction
     @AppStorage(SidebarSort.storageKey) private var sort = SidebarSort.name
 
+    /// Always the newest release, so the link never needs updating.
+    static let releasesPage = URL(string: "https://github.com/sotadevop/ssh-edit/releases/latest")!
+
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            // The browser goes online, not the app: SSHEdit itself never connects anywhere.
+            Button("Check for Updates…") { NSWorkspace.shared.open(Self.releasesPage) }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Host…") { actions?.newHost() }
                 .keyboardShortcut("n")

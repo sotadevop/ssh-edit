@@ -173,15 +173,68 @@ extension SSHConfig {
     /// Why `name` can't be used for a new host, or nil if it can.
     nonisolated func problem(withNewName name: String) -> String? {
         if name.isEmpty { return "Enter a name." }
-        if let problem = HostField.user.problem(with: name) { return problem }
-        if name.contains(where: { "*?!,".contains($0) }) {
-            return "Wildcards like * and ? are for rules, not single hosts."
-        }
+        if let problem = Self.problem(withName: name) { return problem }
         let lowered = name.lowercased()
         if hosts.contains(where: { $0.patterns.contains { $0.lowercased() == lowered } }) {
             return "A host with this name already exists."
         }
         return nil
+    }
+
+    /// Why `names` can't become the names of a host, or nil if they can. The host's own
+    /// current names don't count as taken, so "web" can become "web web-old".
+    nonisolated func problem(withNames names: [String], forHost hostID: HostEntry.ID) -> String? {
+        if names.isEmpty { return "Enter a name." }
+        if Set(names.map { $0.lowercased() }).count != names.count { return "Each name can only appear once." }
+        let others = hosts.filter { $0.id != hostID }
+        for name in names {
+            if let problem = Self.problem(withName: name) { return problem }
+            if others.contains(where: { $0.patterns.contains { $0.lowercased() == name.lowercased() } }) {
+                return "Another host is already called \(name)."
+            }
+        }
+        return nil
+    }
+
+    /// Rules for one name, shared by adding and renaming.
+    private nonisolated static func problem(withName name: String) -> String? {
+        if let problem = HostField.user.problem(with: name) { return problem }
+        if name.contains(where: { "*?!,".contains($0) }) {
+            return "Wildcards like * and ? are for rules, not single hosts."
+        }
+        return nil
+    }
+
+    /// Gives a single host new names. Only the Host line changes, and a comment at its end stays.
+    /// Rules for several hosts (with * or ?) aren't renamed here: that would change which hosts they cover.
+    nonisolated mutating func renameHost(_ hostID: HostEntry.ID, to names: [String]) throws {
+        guard let host = hosts.first(where: { $0.id == hostID }) else { throw EditError.hostNotFound }
+        if host.isPattern { throw EditError.invalidValue("Rules for several hosts can't be renamed.") }
+        if let problem = problem(withNames: names, forHost: hostID) { throw EditError.invalidValue(problem) }
+        let line = lines[hostID]
+        lines[hostID] = ConfigLine(text: line.valuePrefix + names.joined(separator: " ") + line.commentSuffix,
+                                   ending: line.ending)
+        hosts = SSHConfig.findHosts(in: lines)
+    }
+
+    /// Other hosts whose ProxyJump goes through one of `names`; they break if those names go away.
+    nonisolated func hostsJumping(through names: [String], except hostID: HostEntry.ID) -> [HostEntry] {
+        let wanted = Set(names.map { $0.lowercased() })
+        return hosts.filter { host in
+            guard host.id != hostID, let jumps = host.value(for: "proxyjump") else { return false }
+            return jumps.split(separator: ",").contains { wanted.contains(Self.jumpHost($0).lowercased()) }
+        }
+    }
+
+    /// The host part of one ProxyJump hop: [ssh://][user@]host[:port], or [host]:port.
+    private nonisolated static func jumpHost(_ hop: Substring) -> String {
+        var rest = hop.trimmingCharacters(in: .whitespaces)
+        if rest.lowercased().hasPrefix("ssh://") { rest.removeFirst(6) }
+        if let at = rest.lastIndex(of: "@") { rest = String(rest[rest.index(after: at)...]) }
+        if rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
+            return String(rest[rest.index(after: rest.startIndex)..<close])
+        }
+        return String(rest.prefix { $0 != ":" })
     }
 
     /// Adds a new Host block and returns its id. It goes before the first catch-all

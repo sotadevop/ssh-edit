@@ -138,7 +138,8 @@ nonisolated struct ConfigFileStore: Sendable {
     }
 
     /// Writes an owner-only copy named like "config.backup-20261216-134501" and prunes old ones.
-    private func backUp(_ data: Data, in folder: URL, named name: String, at date: Date) throws {
+    /// Also used for known_hosts, so both files keep the same kind of backups.
+    func backUp(_ data: Data, in folder: URL, named name: String, at date: Date) throws {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
