@@ -1,11 +1,18 @@
 # Publishes a GitHub release with the app. Two ways to start it:
-# - "Run workflow" in the Actions tab: tags the current commit as v<version> and releases it
-# - pushing a tag like v1.0.0 (it must match MARKETING_VERSION in SSHEdit.xcodeproj)
+# - "Run workflow" in the Actions tab: tags the current commit as v<version> and releases it.
+#   With a beta number it becomes v<version>-beta.<number>, a pre-release that SotaHub
+#   only offers to people who follow betas.
+# - pushing a tag like v1.0.0 or v1.0.0-beta.1 (it must match MARKETING_VERSION in SSHEdit.xcodeproj)
 # The version lives in the Xcode project (MARKETING_VERSION), the one place macOS reads it from.
 name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      beta:
+        description: "Beta number, for example 1 for v1.1.1-beta.1. Leave empty for a normal release."
+        required: false
+        default: ""
   push:
     tags:
       - 'v*'
@@ -21,15 +28,31 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Work out the tag
+        env:
+          BETA: ${{ inputs.beta }} # passed as data, never pasted into the script
         run: |
           version=$(grep -o '"MARKETING_VERSION": "[0-9.]*"' SSHEdit.xcodeproj/project.xcproj | head -1 | grep -o '[0-9][0-9.]*')
           if [ -z "$version" ]; then echo "::error title=No version::MARKETING_VERSION not found in SSHEdit.xcodeproj"; exit 1; fi
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error title=Version mismatch::tag $GITHUB_REF_NAME but the project says $version"
-            exit 1
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          elif [ -n "$BETA" ]; then
+            tag="v$version-beta.$BETA"
+          else
+            tag="v$version"
           fi
+          # Only a plain or beta tag of this exact version, so nothing else ends up in the name.
+          case "$tag" in
+            "v$version") title="SSHEdit $version"; prerelease="" ;;
+            "v$version"-beta.*)
+              number="${tag#"v$version"-beta.}"
+              case "$number" in ''|*[!0-9]*) echo "::error title=Bad beta number::use digits only, got $number"; exit 1 ;; esac
+              title="SSHEdit $version beta $number"; prerelease="--prerelease" ;;
+            *) echo "::error title=Version mismatch::tag $tag but the project says $version"; exit 1 ;;
+          esac
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "TAG=v$version" >> "$GITHUB_ENV"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "TITLE=$title" >> "$GITHUB_ENV"
+          echo "PRERELEASE=$prerelease" >> "$GITHUB_ENV"
 
       - name: Build
         run: ./build.sh
@@ -41,7 +64,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" SSHEdit.dmg SHA256SUMS.txt \
+          gh release create "$TAG" SSHEdit.dmg SHA256SUMS.txt $PRERELEASE \
             --target "$GITHUB_SHA" \
-            --title "SSHEdit $VERSION" \
+            --title "$TITLE" \
             --notes-file .github/release-notes.md
