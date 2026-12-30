@@ -147,14 +147,14 @@ struct OptionsSection: View {
     /// For All Hosts: only the options that are safe and useful for every host, in one list.
     /// The others still show when the file already sets them, so they can be switched off.
     var forAllHosts = false
-    /// Remembered between hosts and app starts.
-    @AppStorage("showsMoreOptions") private var showsMore = false
+    /// Starts closed on every host page and after every start, so the page stays short (sota's choice).
+    @State private var showsMore = false
     @Environment(\.fieldsAreEditable) private var editable
 
-    /// Settings tucked under "More Options"; the passphrase switch stays visible
-    /// because it's the one most people need.
+    /// Settings tucked under "More Options". The passphrase and "only this key" switches stay
+    /// visible, because a host with its own key usually wants both.
     private static let moreFields: [HostField] = [
-        .identitiesOnly, .compression, .forwardAgent, .serverAliveInterval, .connectTimeout, .proxyJump,
+        .compression, .forwardAgent, .serverAliveInterval, .connectTimeout, .proxyJump,
     ]
 
     /// Forwarding keys or one jump host for every server is a risk, and "only this key"
@@ -185,10 +185,14 @@ struct OptionsSection: View {
         .disabled(!editable)
     }
 
+    private var onlyThisKeyToggle: some View {
+        toggle(.identitiesOnly, "Only Use This Key",
+               "Stops ssh from trying every key, which avoids \"too many authentication failures\".")
+    }
+
     @ViewBuilder private func optionRows(_ shows: (HostField) -> Bool) -> some View {
         if shows(.identitiesOnly) {
-            toggle(.identitiesOnly, "Only Use This Key",
-                   "Stops ssh from trying every key, which avoids \"too many authentication failures\".")
+            onlyThisKeyToggle
         }
         if shows(.compression) {
             toggle(.compression, "Compression", "Can speed things up on slow connections.")
@@ -214,6 +218,7 @@ struct OptionsSection: View {
     @ViewBuilder private var standardSections: some View {
         Section {
             keychainToggle
+            onlyThisKeyToggle
             moreOptionsRow
         } header: {
             Text("Options")
@@ -224,7 +229,7 @@ struct OptionsSection: View {
         // A section of its own, so every option gets a full row with the usual spacing and dividers.
         if moreBinding.wrappedValue {
             Section {
-                optionRows { _ in true }
+                optionRows { Self.moreFields.contains($0) }
             } footer: {
                 footer
             }
